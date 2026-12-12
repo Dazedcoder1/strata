@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Strata Tower Stacker</title>
+<meta name="description" content="Strata: a one-tap tower-stacking game. Drop each floor onto the one below and climb past the world's tallest landmarks.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect x=%222%22 y=%2210%22 width=%2212%22 height=%224%22 fill=%22%23a13a57%22/%3E%3Crect x=%223%22 y=%226%22 width=%2210%22 height=%224%22 fill=%22%23ec6f3d%22/%3E%3Crect x=%224%22 y=%222%22 width=%228%22 height=%224%22 fill=%22%23ffb454%22/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;800;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anton&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* Layout: full-bleed canvas. Score block pinned top-left, sound top-right,
+     one text sheet pinned to the bottom edge. The tower owns the middle. */
+  --ink:#0a0f1a;
+  --paper:#f5efe4;
+  --muted:rgba(245,239,228,.64);
+  --line:rgba(245,239,228,.2);
+  --accent:#ffb454;
+  --strata-1:#ffb454;
+  --strata-2:#ec6f3d;
+  --strata-3:#a13a57;
+  --display:"Big Shoulders Display","Anton","Arial Narrow",Impact,sans-serif;
+  --body:"Figtree",system-ui,-apple-system,"Segoe UI",sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{
+  background:var(--ink);color:var(--paper);font-family:var(--body);
+  overflow:hidden;overscroll-behavior:none;
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+}
+#stage{position:relative;height:100%;width:100%;overflow:hidden;touch-action:none;cursor:pointer}
+#c{position:absolute;inset:0;width:100%;height:100%;display:block}
+
+.hud{
+  position:absolute;inset:0 0 auto 0;display:flex;justify-content:space-between;align-items:flex-start;
+  gap:16px;padding:18px 20px 0;pointer-events:none;
+}
+.lead{display:flex;flex-direction:column;gap:6px;min-width:0}
+.title{
+  font-family:var(--display);font-weight:900;text-transform:uppercase;
+  font-size:clamp(84px,27vw,190px);line-height:.82;letter-spacing:.01em;
+  text-shadow:0 .055em 0 var(--strata-1),0 .11em 0 var(--strata-2),0 .165em 0 var(--strata-3);
+  padding-bottom:.2em;
+}
+.scorewrap{display:flex;align-items:baseline;gap:10px}
+.score{
+  font-family:var(--display);font-weight:800;font-size:clamp(88px,26vw,168px);line-height:.8;
+  font-variant-numeric:tabular-nums;text-shadow:0 2px 24px rgba(0,0,0,.25);
+  transform-origin:left bottom;
+}
+.score.pop{animation:pop .22s cubic-bezier(.2,1.6,.4,1)}
+@keyframes pop{from{transform:scale(1.14)}to{transform:scale(1)}}
+.unit,.best,.streak,.eyebrow,.stats dt{
+  font-size:12px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;
+}
+.unit{color:var(--muted)}
+.best{color:var(--muted);padding-top:6px}
+.best b{color:var(--paper);font-weight:700;font-variant-numeric:tabular-nums}
+.streak{
+  color:var(--accent);min-height:1.4em;opacity:0;transform:translateY(4px);
+  transition:opacity .35s ease,transform .35s ease;
+}
+.streak.on{opacity:1;transform:none;transition-duration:.08s}
+[data-state="intro"] .scorewrap,[data-state="intro"] .streak{display:none}
+[data-state="play"] .title,[data-state="over"] .title{display:none}
+
+.icon{
+  pointer-events:auto;flex:none;width:44px;height:44px;border-radius:50%;
+  border:1px solid var(--line);background:rgba(10,15,26,.35);color:var(--paper);
+  display:grid;place-items:center;cursor:pointer;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+}
+.icon svg{width:20px;height:20px}
+.icon[aria-pressed="true"] .wave{display:none}
+.icon[aria-pressed="false"] .slash{display:none}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+.toast{
+  position:absolute;left:20px;right:20px;bottom:28px;text-align:left;
+  font-size:14px;font-weight:600;color:var(--paper);pointer-events:none;
+  opacity:0;transform:translateY(8px);transition:opacity .4s ease,transform .4s ease;
+}
+.toast::before{content:"";display:inline-block;width:18px;height:2px;background:var(--accent);vertical-align:middle;margin-right:10px}
+.toast.on{opacity:1;transform:none}
+
+.sheet{
+  position:absolute;inset:auto 0 0 0;padding:72px 20px 26px;
+  display:flex;flex-direction:column;gap:14px;
+  background:linear-gradient(to top,rgba(8,12,20,.9) 0%,rgba(8,12,20,.72) 55%,rgba(8,12,20,0) 100%);
+  pointer-events:none;
+}
+.sheet[hidden]{display:none}
+.sheet > *{max-width:440px}
+.how{font-size:16px;line-height:1.45;color:var(--muted);text-wrap:pretty}
+.cta{
+  font-family:var(--display);font-weight:800;font-size:30px;letter-spacing:.04em;text-transform:uppercase;
+  animation:breathe 1.8s ease-in-out infinite;
+}
+@keyframes breathe{0%,100%{opacity:1}50%{opacity:.45}}
+.eyebrow{color:var(--accent)}
+.eyebrow:empty{display:none}
+#o-head{
+  font-family:var(--display);font-weight:800;font-size:clamp(40px,11.5vw,60px);line-height:.95;
+  text-transform:uppercase;text-wrap:balance;
+}
+#o-sub{font-size:16px;line-height:1.45;color:var(--muted);text-wrap:pretty}
+.stats{display:flex;gap:28px;padding:4px 0 2px}
+.stats div{display:flex;flex-direction:column-reverse;gap:2px}
+.stats dt{color:var(--muted);font-size:11px}
+.stats dd{font-family:var(--display);font-weight:800;font-size:34px;line-height:1;font-variant-numeric:tabular-nums}
+.btn{
+  pointer-events:auto;width:100%;min-height:56px;border:0;border-radius:999px;cursor:pointer;
+  background:var(--paper);color:var(--ink);
+  font-family:var(--display);font-weight:800;font-size:24px;letter-spacing:.06em;text-transform:uppercase;
+  transition:transform .12s ease;
+}
+.btn:active{transform:scale(.97)}
+#over{animation:rise .45s cubic-bezier(.2,.8,.2,1)}
+@keyframes rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+.wipe{position:absolute;inset:0;background:var(--paper);opacity:0;pointer-events:none}
+.wipe.go{animation:wipe .38s ease-out}
+@keyframes wipe{from{opacity:.28}to{opacity:0}}
+@media (prefers-reduced-motion:reduce){
+  .cta,.score.pop,#over,.wipe.go{animation:none}
+}
+@media (min-width:700px){
+  .hud{padding:28px 36px 0}
+  .sheet{padding-left:36px;padding-right:36px;padding-bottom:36px}
+  .toast{left:36px;bottom:36px}
+}
+</style>
+</head>
+<body>
+<main id="stage" data-state="intro">
+  <canvas id="c" role="img" aria-label="A tower of stacked floors with one floor sliding above it"></canvas>
+
+  <header class="hud">
+    <div class="lead">
+      <h1 class="title">Strata</h1>
+      <div class="scorewrap"><div id="score" class="score">0</div><span class="unit">floors</span></div>
+      <p class="best">Best <b id="best">0</b></p>
+      <p id="streak" class="streak"></p>
+    </div>
+    <button id="mute" class="icon" type="button" aria-pressed="false" aria-label="Mute sound">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z" fill="currentColor" stroke="none"></path>
+        <path class="wave" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.6 7.6 0 0 1 0 11"></path>
+        <path class="slash" d="M15.5 9.5l5 5M20.5 9.5l-5 5"></path>
+      </svg>
+    </button>
+  </header>
+
+  <p id="toast" class="toast" role="status"></p>
+
+  <section id="intro" class="sheet">
+    <p class="how">Drop each floor onto the one below. Whatever hangs over the edge is cut off. Land it dead on and you keep your width.</p>
+    <p class="cta">Tap anywhere to build</p>
+  </section>
+
+  <section id="over" class="sheet" hidden>
+    <p id="o-eyebrow" class="eyebrow"></p>
+    <h2 id="o-head"></h2>
+    <p id="o-sub"></p>
+    <dl class="stats">
+      <div><dt>Floors</dt><dd id="o-floors">0</dd></div>
+      <div><dt>Dead on</dt><dd id="o-perfect">0</dd></div>
+      <div><dt>Best run</dt><dd id="o-streak">0</dd></div>
+    </dl>
+    <button id="again" class="btn" type="button">Build again</button>
+  </section>
+
+  <div id="wipe" class="wipe"></div>
+</main>
+
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const stage = $('stage'), cv = $('c'), ctx = cv.getContext('2d');
+const elScore = $('score'), elBest = $('best'), elStreak = $('streak'), elToast = $('toast');
+const elIntro = $('intro'), elOver = $('over'), elMute = $('mute'), elWipe = $('wipe');
+const RM = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- constants ---------- */
+const W0 = 100, H = 16, RANGE = 128, TOL = 4.5, GROW = 7;
+const C = Math.cos(Math.PI / 6), SN = 0.5, M_PER_FLOOR = 3, HUE_STEP = 5.2;
+const LANDMARKS = [
+  { name: 'the Leaning Tower of Pisa', short: 'Pisa', m: 56 },
+  { name: 'Qutub Minar', short: 'Qutub Minar', m: 73 },
+  { name: 'the Statue of Liberty', short: 'Liberty', m: 93 },
+  { name: 'the Great Pyramid of Giza', short: 'Great Pyramid', m: 139 },
+  { name: 'the Gateway Arch', short: 'Gateway Arch', m: 192 },
+  { name: 'the Eiffel Tower', short: 'Eiffel', m: 330 },
+  { name: 'the Empire State Building', short: 'Empire State', m: 443 },
+  { name: 'Burj Khalifa', short: 'Burj Khalifa', m: 828 }
+].map(l => Object.assign(l, { floor: Math.ceil(l.m / M_PER_FLOOR) }));
+
+/* ---------- state ---------- */
+let cw = 0, ch = 0, dpr = 1, sBase = 1;
+let state = 'intro';
+let blocks = [], mover = null, debris = [], rings = [], sparks = [], motes = [];
+let score = 0, streak = 0, bestStreak = 0, perfects = 0, baseHue = 0, bgHue = 0;
+let best = 0, muted = false, newBest = false, overAt = 0, shake = 0, clock = 0;
+const cam = { x: 0, y: 0, z: 0, zoom: 1, anchor: 0.6, kick: 0 };
+const camT = { x: 0, y: 0, z: 0, zoom: 1, anchor: 0.6 };
+
+/* ---------- storage ---------- */
+function load() {
+  try {
+    best = Math.max(best, parseInt(localStorage.getItem('strata.best') || '0', 10) || 0);
+    muted = localStorage.getItem('strata.muted') === '1';
+  } catch (e) {}
+}
+function save() {
+  try {
+    localStorage.setItem('strata.best', String(best));
+    localStorage.setItem('strata.muted', muted ? '1' : '0');
+  } catch (e) {}
+}
+
+/* ---------- audio ---------- */
+let ac = null, master = null;
+const SCALE = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51, 1567.98, 1760];
+function audio() {
+  if (muted) return null;
+  try {
+    if (!ac) {
+      const A = window.AudioContext || window.webkitAudioContext;
+      if (!A) return null;
+      ac = new A();
+      master = ac.createGain();
+      master.gain.value = 0.5;
+      master.connect(ac.destination);
+    }
+    if (ac.state === 'suspended') { const p = ac.resume(); if (p && p.catch) p.catch(() => {}); }
+    return ac;
+  } catch (e) { return null; }
+}
+function tone(freq, dur, type, vol, delay, slideTo) {
+  const a = audio();
+  if (!a || a.state !== 'running') return;
+  try {
+    const t = a.currentTime + (delay || 0);
+    const o = a.createOscillator(), g = a.createGain();
+    o.type = type || 'triangle';
+    o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + dur + 0.03);
+  } catch (e) {}
+}
+function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
+
+/* ---------- helpers ---------- */
+const hueAt = i => (baseHue + i * HUE_STEP) % 360;
+function colors(i) {
+  const h = hueAt(i).toFixed(1), s = Math.round(64 + 9 * Math.sin(i * 0.21));
+  return {
+    hue: +h,
+    t: `hsl(${h},${s}%,68%)`,
+    r: `hsl(${h},${s - 6}%,51%)`,
+    l: `hsl(${h},${s - 12}%,37%)`
+  };
+}
+const topY = () => score * H;
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+
+function P(x, y, z) {
+  const s = sBase * cam.zoom, dx = x - cam.x, dz = z - cam.z;
+  return [cw / 2 + (dx - dz) * C * s, ch * cam.anchor + ((dx + dz) * SN - (y - cam.y) + cam.kick) * s + shake];
+}
+
+/* ---------- game flow ---------- */
+function reset() {
+  baseHue = Math.random() * 360;
+  bgHue = baseHue + 165;
+  score = 0; streak = 0; bestStreak = 0; perfects = 0; newBest = false;
+  blocks = [{ x: 0, z: 0, w: W0, d: W0, y: -900, h: 900, c: colors(0), born: -9, base: true }];
+  debris = []; rings = []; sparks = [];
+  cam.x = cam.z = cam.y = 0; cam.zoom = 1; cam.anchor = 0.6; cam.kick = 0;
+  setScore(0);
+  spawn();
+}
+function spawn() {
+  const p = blocks[blocks.length - 1], n = blocks.length;
+  const axis = n % 2 ? 'x' : 'z';
+  mover = { x: p.x, z: p.z, w: p.w, d: p.d, axis, dir: 1, origin: p[axis], c: colors(n), y: topY() };
+  mover[axis] = p[axis] - RANGE;
+  mover.v = state === 'intro' ? 62 : 98 + Math.min(score, 60) * 1.65;
+}
+function setState(s) {
+  state = s;
+  stage.dataset.state = s;
+  elIntro.hidden = s !== 'intro';
+  if (s !== 'over') elOver.hidden = true;
+}
+function setScore(n) {
+  elScore.textContent = n;
+  elBest.textContent = Math.max(best, n);
+  if (n > 0 && !RM) { elScore.classList.remove('pop'); void elScore.offsetWidth; elScore.classList.add('pop'); }
+}
+let streakTimer = 0, toastTimer = 0;
+function flashStreak(text) {
+  elStreak.textContent = text;
+  elStreak.classList.add('on');
+  clearTimeout(streakTimer);
+  streakTimer = setTimeout(() => elStreak.classList.remove('on'), 900);
+}
+function toast(text) {
+  elToast.textContent = text;
+  elToast.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => elToast.classList.remove('on'), 2600);
+}
+function wipe() {
+  if (RM) return;
+  elWipe.classList.remove('go'); void elWipe.offsetWidth; elWipe.classList.add('go');
+}
+
+function begin() {
+  setState('play');
+  reset();
+  wipe();
+  tone(392, 0.18, 'triangle', 0.16);
+  tone(587.33, 0.3, 'triangle', 0.16, 0.07);
+}
+
+function drop() {
+  const m = mover, prev = blocks[blocks.length - 1], ax = m.axis, dim = ax === 'x' ? 'w' : 'd';
+  let delta = m[ax] - prev[ax];
+  const size = m[dim], overlap = size - Math.abs(delta), sign = delta < 0 ? -1 : 1;
+  const y = topY();
+
+  if (overlap < 2) {                      // missed the tower entirely
+    debris.push({ x: m.x, z: m.z, w: m.w, d: m.d, y, c: m.c, vx: ax === 'x' ? sign * 22 : 0, vz: ax === 'z' ? sign * 22 : 0, vy: 0, life: 0, front: sign > 0 });
+    return gameOver();
+  }
+
+  const b = { x: m.x, z: m.z, w: m.w, d: m.d, y, h: H, c: m.c, born: clock };
+  let perfect = Math.abs(delta) <= TOL;
+  if (perfect) {
+    b[ax] = prev[ax];
+    streak++; perfects++;
+    bestStreak = Math.max(bestStreak, streak);
+    let grew = false;
+    if (streak >= 3 && b[dim] < W0) { b[dim] = Math.min(W0, b[dim] + GROW); grew = true; }
+    rings.push({ x: b.x, z: b.z, w: b.w, d: b.d, y: y + H, t: 0 });
+    if (!RM) burst(b, y + H, Math.min(8 + streak * 3, 26));
+    const i = Math.min(streak - 1, SCALE.length - 1);
+    tone(SCALE[i], 0.5, 'triangle', 0.22);
+    tone(SCALE[i] * 2, 0.4, 'sine', 0.07, 0.03);
+    if (streak >= 3) tone(SCALE[i] * 1.5, 0.45, 'sine', 0.06, 0.06);
+    buzz(streak >= 3 ? [8, 30, 12] : 8);
+    flashStreak(streak === 1 ? 'Dead on' : 'Dead on ×' + streak + (grew ? '  •  wider' : ''));
+  } else {
+    streak = 0;
+    b[dim] = overlap;
+    b[ax] = prev[ax] + delta / 2;
+    const cut = Math.abs(delta), piece = { x: b.x, z: b.z, w: b.w, d: b.d, y, c: m.c, vx: 0, vz: 0, vy: 0, life: 0, front: sign > 0 };
+    piece[dim] = cut;
+    piece[ax] = b[ax] + sign * (overlap / 2 + cut / 2);
+    piece[ax === 'x' ? 'vx' : 'vz'] = sign * 26;
+    debris.push(piece);
+    tone(170, 0.14, 'sine', 0.3, 0, 90);
+    tone(1200, 0.05, 'square', 0.025);
+    buzz(14);
+    if (!RM) shake = Math.min(5, 1.5 + cut * 0.08);
+  }
+
+  blocks.push(b);
+  score++;
+  cam.kick = RM ? 0 : 2.6;
+  setScore(score);
+  const lm = LANDMARKS.find(l => l.floor === score);
+  if (lm) {
+    toast('Passed ' + lm.name + ', ' + lm.m + ' m');
+    tone(783.99, 0.5, 'sine', 0.12, 0.1); tone(1046.5, 0.7, 'sine', 0.12, 0.2);
+  }
+  if (score === best + 1 && best > 0) toast('New best');
+  spawn();
+}
+
+function gameOver() {
+  mover = null;
+  overAt = performance.now();
+  newBest = score > best;
+  if (newBest) best = score;
+  save();
+  setState('over');
+  tone(220, 0.6, 'triangle', 0.22, 0, 70);
+  tone(110, 0.7, 'sine', 0.2, 0.05, 50);
+  buzz([20, 40, 60]);
+  if (!RM) shake = 7;
+  setTimeout(showOver, 620);
+}
+function showOver() {
+  if (state !== 'over') return;
+  const m = score * M_PER_FLOOR;
+  const passed = LANDMARKS.filter(l => score >= l.floor).pop();
+  const next = LANDMARKS.find(l => score < l.floor);
+  $('o-eyebrow').textContent = newBest && score > 0 ? 'New best' : '';
+  $('o-head').textContent = score ? 'Topped out at ' + m + ' m' : 'Missed the first floor';
+  let sub = '';
+  if (passed) sub += 'Taller than ' + passed.name + '. ';
+  if (next) sub += cap(next.name) + ' is ' + plural(next.floor - score, 'floor') + ' up.';
+  else sub += 'Nothing on Earth is taller.';
+  $('o-sub').textContent = sub;
+  $('o-floors').textContent = score;
+  $('o-perfect').textContent = perfects;
+  $('o-streak').textContent = bestStreak;
+  elBest.textContent = best;
+  elOver.hidden = false;
+  if (newBest && score > 0) { tone(659.25, 0.3, 'triangle', 0.16); tone(880, 0.3, 'triangle', 0.16, 0.1); tone(1318.5, 0.6, 'triangle', 0.16, 0.2); }
+}
+
+function act() {
+  audio();
+  if (state === 'intro') begin();
+  else if (state === 'play') drop();
+  else if (state === 'over' && performance.now() - overAt > 900) begin();
+}
+
+function burst(b, y, n) {
+  const c = P(b.x, y, b.z);
+  for (let i = 0; i < n; i++) {
+    const side = (Math.random() * 4) | 0, t = Math.random() - 0.5;
+    const x = b.x + (side === 0 ? -b.w / 2 : side === 1 ? b.w / 2 : t * b.w);
+    const z = b.z + (side === 2 ? -b.d / 2 : side === 3 ? b.d / 2 : t * b.d);
+    const p = P(x, y, z);
+    sparks.push({
+      x: p[0], y: p[1],
+      vx: (p[0] - c[0]) * (0.8 + Math.random() * 1.6),
+      vy: (p[1] - c[1]) * 1.2 - 40 - Math.random() * 120,
+      life: 0, max: 0.5 + Math.random() * 0.5, r: 1 + Math.random() * 1.8, hue: b.c.hue
+    });
+  }
+}
+
+/* ---------- update ---------- */
+function update(dt) {
+  clock += dt;
+  if (mover) {
+    const m = mover, ax = m.axis, lo = m.origin - RANGE, hi = m.origin + RANGE;
+    m[ax] += m.dir * m.v * dt;
+    if (m[ax] > hi) { m[ax] = 2 * hi - m[ax]; m.dir = -1; }
+    else if (m[ax] < lo) { m[ax] = 2 * lo - m[ax]; m.dir = 1; }
+  }
+  for (let i = debris.length - 1; i >= 0; i--) {
+    const d = debris[i];
+    d.vy -= 1150 * dt; d.y += d.vy * dt; d.x += d.vx * dt; d.z += d.vz * dt; d.life += dt;
+    if (d.life > 1.7) debris.splice(i, 1);
+  }
+  for (let i = rings.length - 1; i >= 0; i--) { rings[i].t += dt * 1.9; if (rings[i].t >= 1) rings.splice(i, 1); }
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const s = sparks[i];
+    s.life += dt; s.vy += 420 * dt; s.x += s.vx * dt; s.y += s.vy * dt;
+    if (s.life >= s.max) sparks.splice(i, 1);
+  }
+
+  const top = blocks[blocks.length - 1];
+  if (state === 'over') {
+    const th = topY();
+    camT.y = th / 2; camT.x = top.x / 2; camT.z = top.z / 2; camT.anchor = 0.42;
+    camT.zoom = Math.min(1, (ch * 0.4) / ((th + 70) * sBase));
+  } else {
+    camT.y = topY(); camT.x = top.x; camT.z = top.z; camT.anchor = 0.6; camT.zoom = 1;
+  }
+  const k = 1 - Math.exp(-dt * 6), k2 = 1 - Math.exp(-dt * 3.2);
+  cam.y += (camT.y - cam.y) * k; cam.x += (camT.x - cam.x) * k2; cam.z += (camT.z - cam.z) * k2;
+  cam.zoom += (camT.zoom - cam.zoom) * k2; cam.anchor += (camT.anchor - cam.anchor) * k2;
+  cam.kick *= Math.exp(-dt * 13);
+  shake *= Math.exp(-dt * 16); if (Math.abs(shake) < 0.05) shake = 0; else shake = -shake;
+  bgHue += ((baseHue + score * HUE_STEP + 165) - bgHue) * (1 - Math.exp(-dt * 1.5));
+}
+
+/* ---------- draw ---------- */
+function poly(a, b, c, d, fill) {
+  ctx.fillStyle = fill; ctx.strokeStyle = fill;
+  ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+}
+function drawBlock(x, z, w, d, y0, y1, c, alpha, flash, fade) {
+  const x0 = x - w / 2, x1 = x + w / 2, z0 = z - d / 2, z1 = z + d / 2;
+  const tA = P(x0, y1, z0), bC = P(x1, y0, z1);
+  if (tA[1] > ch + 12 || (!fade && bC[1] < -12)) return;
+  const tB = P(x1, y1, z0), tC = P(x1, y1, z1), tD = P(x0, y1, z1);
+  const bB = P(x1, y0, z0), bD = P(x0, y0, z1);
+  ctx.globalAlpha = alpha == null ? 1 : alpha;
+  poly(tD, tC, bC, bD, c.l);          // front-left face (z = z1)
+  poly(tB, tC, bC, bB, c.r);          // front-right face (x = x1)
+  poly(tA, tB, tC, tD, c.t);          // top
+  // a thin light edge along the top makes each floor read as its own layer
+  ctx.strokeStyle = 'rgba(255,255,255,.18)';
+  ctx.beginPath(); ctx.moveTo(tD[0], tD[1]); ctx.lineTo(tC[0], tC[1]); ctx.lineTo(tB[0], tB[1]); ctx.stroke();
+  if (flash > 0) poly(tA, tB, tC, tD, 'rgba(255,255,255,' + (flash * 0.55).toFixed(3) + ')');
+  ctx.globalAlpha = 1;
+}
+
+function drawRing(r) {
+  const k = 1 - Math.pow(1 - r.t, 3), grow = 6 + k * 22;
+  const x0 = r.x - r.w / 2 - grow, x1 = r.x + r.w / 2 + grow, z0 = r.z - r.d / 2 - grow, z1 = r.z + r.d / 2 + grow;
+  const a = P(x0, r.y, z0), b = P(x1, r.y, z0), c = P(x1, r.y, z1), d = P(x0, r.y, z1);
+  ctx.globalAlpha = Math.max(0, 1 - r.t) * 0.9;
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.closePath();
+  ctx.stroke();
+  ctx.lineWidth = 1; ctx.globalAlpha = 1;
+}
+
+function drawBackground() {
+  const g = ctx.createLinearGradient(0, 0, 0, ch);
+  const h = bgHue % 360;
+  g.addColorStop(0, `hsl(${h.toFixed(1)},38%,17%)`);
+  g.addColorStop(0.55, `hsl(${((h + 24) % 360).toFixed(1)},34%,10%)`);
+  g.addColorStop(1, '#0a0f1a');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, cw, ch);
+  // drifting motes, with a little parallax as the tower climbs
+  for (const m of motes) {
+    const y = ((m.y * ch + cam.y * sBase * m.p + clock * m.s) % (ch + 20) + ch + 20) % (ch + 20) - 10;
+    const x = m.x * cw + Math.sin(clock * 0.4 + m.ph) * 6;
+    ctx.globalAlpha = m.a * (0.6 + 0.4 * Math.sin(clock * 0.9 + m.ph));
+    ctx.fillStyle = '#f5efe4';
+    ctx.beginPath(); ctx.arc(x, y, m.r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawLandmarks() {
+  ctx.font = '700 11px Figtree, system-ui, sans-serif';
+  ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
+  for (const l of LANDMARKS) {
+    const y = P(cam.x, l.floor * H, cam.z)[1];
+    if (y < -20 || y > ch + 20) continue;
+    const reached = score >= l.floor;
+    const fadeTop = Math.max(0, Math.min(1, (y - (cw < 700 ? 150 : 90)) / 50));
+    if (fadeTop <= 0) continue;
+    ctx.globalAlpha = (reached ? 0.35 : 0.6) * fadeTop;
+    ctx.strokeStyle = reached ? 'rgba(245,239,228,.5)' : '#ffb454';
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath(); ctx.moveTo(cw * 0.62, y); ctx.lineTo(cw - 14, y); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = reached ? 'rgba(245,239,228,.8)' : '#ffb454';
+    ctx.fillText((l.short + '  ' + l.m + ' m').toUpperCase(), cw - 14, y - 5);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawDebris(front) {
+  for (const d of debris) {
+    if (d.front !== front) continue;
+    const a = d.life > 1.2 ? Math.max(0, 1 - (d.life - 1.2) / 0.5) : 1;
+    drawBlock(d.x, d.z, d.w, d.d, d.y, d.y + H, d.c, a, 0, true);
+  }
+}
+
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.lineJoin = 'round'; ctx.lineWidth = 1;
+  drawBackground();
+  drawLandmarks();
+  drawDebris(false);
+  for (const b of blocks) {
+    const age = clock - b.born;
+    drawBlock(b.x, b.z, b.w, b.d, b.y, b.y + b.h, b.c, 1, age < 0.3 && !RM ? 1 - age / 0.3 : 0, false);
+  }
+  for (const r of rings) drawRing(r);
+  if (mover) drawBlock(mover.x, mover.z, mover.w, mover.d, mover.y, mover.y + H, mover.c, 1, 0, false);
+  drawDebris(true);
+  for (const s of sparks) {
+    ctx.globalAlpha = Math.max(0, 1 - s.life / s.max);
+    ctx.fillStyle = `hsl(${s.hue},90%,78%)`;
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- sizing ---------- */
+function resize() {
+  cw = stage.clientWidth || innerWidth;
+  ch = stage.clientHeight || innerHeight;
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+  sBase = Math.min(cw / 420, ch / 560);
+  if (!motes.length) {
+    for (let i = 0; i < 46; i++) {
+      motes.push({ x: Math.random(), y: Math.random(), r: 0.6 + Math.random() * 1.4, a: 0.08 + Math.random() * 0.22,
+        s: 4 + Math.random() * 10, p: 0.05 + Math.random() * 0.25, ph: Math.random() * 6.28 });
+    }
+  }
+}
+
+/* ---------- loop ---------- */
+let last = 0;
+function frame(t) {
+  const dt = last ? Math.min(0.05, (t - last) / 1000) : 1 / 60;
+  last = t;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- input ---------- */
+function syncMute() {
+  elMute.setAttribute('aria-pressed', muted ? 'true' : 'false');
+  elMute.setAttribute('aria-label', muted ? 'Turn sound on' : 'Mute sound');
+}
+stage.addEventListener('pointerdown', e => {
+  if (e.button > 0) return;
+  if (e.target.closest && e.target.closest('button')) return;
+  e.preventDefault();
+  act();
+});
+elMute.addEventListener('click', e => {
+  e.stopPropagation();
+  muted = !muted;
+  if (muted && ac && ac.state === 'running') { const p = ac.suspend(); if (p && p.catch) p.catch(() => {}); }
+  syncMute(); save();
+  if (!muted) tone(659.25, 0.18, 'triangle', 0.14);
+});
+$('again').addEventListener('click', e => {
+  e.stopPropagation();
+  audio();
+  if (state === 'over' && performance.now() - overAt > 900) begin();
+});
+document.addEventListener('keydown', e => {
+  if (e.repeat) return;
+  if (e.code === 'Space' || e.code === 'Enter') {
+    if (document.activeElement && document.activeElement.tagName === 'BUTTON' && e.code === 'Enter') return;
+    e.preventDefault();
+    act();
+  } else if (e.code === 'KeyM') {
+    elMute.click();
+  }
+});
+window.addEventListener('resize', resize);
+document.addEventListener('visibilitychange', () => { last = 0; });
+
+/* ---------- start ---------- */
+load();
+syncMute();
+resize();
+setState('intro');
+reset();
+elBest.textContent = best;
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
